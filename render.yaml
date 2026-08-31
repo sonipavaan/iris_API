@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: iris-website
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: IRIS_ADMIN_USER
+        sync: false
+      - key: IRIS_ADMIN_PASS
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: google/gemini-2.5-flash

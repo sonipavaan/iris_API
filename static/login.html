@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>IRIS — Login</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="center-screen">
+  <div class="card login-card">
+    <div class="logo-row">
+      <img src="/assets/logo.png" alt="IRIS">
+      <span class="brand-text">IRIS</span>
+    </div>
+    <p style="color:var(--text-muted);font-size:13px;margin-top:4px">Sign in to continue</p>
+
+    <label for="username">Username</label>
+    <input id="username" type="text" autocomplete="username">
+
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+
+    <div class="btn-row">
+      <button class="gold" style="flex:1" onclick="doLogin()">Log in</button>
+    </div>
+    <div class="error-text" id="err"></div>
+  </div>
+</div>
+
+<script>
+async function doLogin() {
+  const username = document.getElementById('username').value.trim();
+  const password = document.getElementById('password').value;
+  const errEl = document.getElementById('err');
+  errEl.textContent = '';
+
+  if (!username || !password) {
+    errEl.textContent = 'Enter both username and password.';
+    return;
+  }
+
+  try {
+    const resp = await fetch('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ username, password }),
+    });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      errEl.textContent = data.detail || 'Login failed.';
+      return;
+    }
+    const data = await resp.json();
+    window.location.href = data.role === 'admin' ? '/admin' : '/dashboard';
+  } catch (e) {
+    errEl.textContent = 'Could not reach the server. Is the API running?';
+  }
+}
+
+document.getElementById('password').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') doLogin();
+});
+</script>
+</body>
+</html>

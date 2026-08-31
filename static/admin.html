@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>IRIS — Admin</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="app-shell">
+
+  <div class="sidebar">
+    <div class="logo-row">
+      <img src="/assets/logo.png" alt="IRIS">
+      <span class="brand-text">IRIS</span>
+    </div>
+    <p class="role-label" id="whoLabel">...</p>
+
+    <div id="navItems" style="margin-top:12px"></div>
+
+    <div style="margin-top:auto;padding-top:16px">
+      <button class="ghost" style="width:100%" onclick="logout()">Log out</button>
+    </div>
+  </div>
+
+  <div class="main-content">
+    <div id="panelContent"></div>
+  </div>
+
+</div>
+
+<script>
+let me = null;
+let allUsers = [];
+let allRobots = [];
+let currentTab = 'overview';
+
+const NAV = [
+  { id: 'overview', icon: '🛰️', label: 'Overview' },
+  { id: 'robots', icon: '🤖', label: 'Robots' },
+  { id: 'facts', icon: '📚', label: 'Facts' },
+  { id: 'ask', icon: '💬', label: 'Ask IRIS' },
+  { id: 'key', icon: '🔑', label: 'My API key' },
+  { id: 'users', icon: '👥', label: 'Users' },
+  { id: 'addrobot', icon: '➕', label: 'Add a robot' },
+];
+
+function renderNav() {
+  const el = document.getElementById('navItems');
+  el.innerHTML = '';
+  NAV.forEach(item => {
+    const d = document.createElement('div');
+    d.className = 'nav-item' + (item.id === currentTab ? ' active' : '');
+    d.innerHTML = `<span class="icon">${item.icon}</span>${item.label}`;
+    d.onclick = () => { currentTab = item.id; renderNav(); renderPanel(); };
+    el.appendChild(d);
+  });
+}
+
+async function loadMe() {
+  const resp = await fetch('/auth/me', { credentials: 'include' });
+  if (!resp.ok) { window.location.href = '/'; return; }
+  me = await resp.json();
+  if (me.role !== 'admin') { window.location.href = '/dashboard'; return; }
+  document.getElementById('whoLabel').textContent = me.username;
+
+  await refreshData();
+  renderNav();
+  renderPanel();
+}
+
+async function refreshData() {
+  const r1 = await fetch('/admin/users', { credentials: 'include' });
+  allUsers = (await r1.json()).users;
+  const r2 = await fetch('/robots', { credentials: 'include' });
+  allRobots = (await r2.json()).robots;
+}
+
+function renderPanel() {
+  const el = document.getElementById('panelContent');
+  if (currentTab === 'overview') return renderOverview(el);
+  if (currentTab === 'robots') return renderRobots(el);
+  if (currentTab === 'ask') return renderAsk(el);
+  if (currentTab === 'key') return renderKey(el);
+  if (currentTab === 'users') return renderUsers(el);
+  if (currentTab === 'addrobot') return renderAddRobot(el);
+}
+
+function goTo(tab) { currentTab = tab; renderNav(); renderPanel(); }
+
+function renderOverview(el) {
+  const totalRequests = allUsers.reduce((sum, u) => sum + u.usage_count, 0);
+  el.innerHTML = `
+    <h2>Overview</h2>
+    <p style="color:var(--text-muted);font-size:13px;margin-top:6px">Everything in one place.</p>
+    <div class="stat-grid" style="margin-top:18px">
+      <div class="stat-box"><p class="stat-label">Robots</p><p class="stat-value">${allRobots.length}</p></div>
+      <div class="stat-box"><p class="stat-label">Users</p><p class="stat-value">${allUsers.length}</p></div>
+      <div class="stat-box"><p class="stat-label">Total requests</p><p class="stat-value">${totalRequests}</p></div>
+    </div>
+    <div class="panel" style="margin-top:20px">
+      <h3 style="font-size:14px;margin-bottom:12px">Quick actions</h3>
+      <div class="quick-actions">
+        <button class="gold" onclick="goTo('addrobot')">+ Add a robot</button>
+        <button onclick="goTo('users')">+ Add a user</button>
+        <button onclick="goTo('ask')">Ask a question</button>
+      </div>
+    </div>
+  `;
+}
+
+let selectedRobotForFacts = null;
+
+function renderRobots(el) {
+  el.innerHTML = `
+    <h2>Robots</h2>
+    <div id="robotsList" style="margin-top:16px"></div>
+    <div id="factsPanel"></div>
+  `;
+  const list = document.getElementById('robotsList');
+  if (allRobots.length === 0) {
+    list.innerHTML = `<div class="panel" style="color:var(--text-muted)">No robots registered yet. Go to "Add a robot" to add one.</div>`;
+    return;
+  }
+  allRobots.forEach(r => {
+    const div = document.createElement('div');
+    div.className = 'panel';
+    div.style.cursor = 'pointer';
+    div.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <h3 style="font-size:15px">${r.display_name}</h3>
+          <p style="color:var(--text-muted);font-size:12px;margin:6px 0 0">ID: ${r.robot_id} · Capabilities: ${r.capabilities.join(', ')}</p>
+        </div>
+        <button onclick="viewFacts('${r.robot_id}')">View / edit facts</button>
+      </div>`;
+    list.appendChild(div);
+  });
+  if (selectedRobotForFacts) viewFacts(selectedRobotForFacts);
+}
+
+async function viewFacts(robotId) {
+  selectedRobotForFacts = robotId;
+  const panel = document.getElementById('factsPanel');
+  panel.innerHTML = `<div class="panel"><p style="color:var(--text-muted)">Loading facts...</p></div>`;
+
+  const resp = await fetch(`/robots/${robotId}/facts`, { credentials: 'include' });
+  const data = await resp.json();
+  const facts = data.facts || {};
+  const entries = Object.entries(facts);
+
+  let rows = '';
+  if (entries.length === 0) {
+    rows = `<p style="color:var(--text-muted);font-size:13px">No facts learned yet for this robot.</p>`;
+  } else {
+    entries.forEach(([question, answer], i) => {
+      rows += `
+        <div style="border-top:1px solid var(--border-soft);padding:12px 0">
+          <p style="font-size:12px;color:var(--text-muted);margin:0 0 6px">Q: ${question}</p>
+          <textarea id="factAnswer_${i}" style="width:100%;min-height:52px;background:var(--panel-2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px;font-family:inherit;font-size:13px">${answer}</textarea>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="gold" onclick="saveFact('${robotId}', ${JSON.stringify(question)}, document.getElementById('factAnswer_${i}').value)">Save</button>
+            <button class="danger" onclick="removeFact('${robotId}', ${JSON.stringify(question)})">Delete</button>
+          </div>
+        </div>
+      `;
+    });
+  }
+
+  panel.innerHTML = `
+    <div class="panel">
+      <h3 style="font-size:14px;margin-bottom:4px">Facts — ${robotId}</h3>
+      <p style="color:var(--text-muted);font-size:12px;margin-top:4px">${entries.length} fact(s). Fix anything wrong here — no file editing needed.</p>
+      ${rows}
+    </div>
+  `;
+}
+
+async function saveFact(robotId, question, newAnswer) {
+  const resp = await fetch(`/robots/${robotId}/facts`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ question, answer: newAnswer }),
+  });
+  if (resp.ok) {
+    viewFacts(robotId);
+  } else {
+    const data = await resp.json().catch(() => ({}));
+    alert(data.detail || 'Could not save.');
+  }
+}
+
+async function removeFact(robotId, question) {
+  if (!confirm(`Delete this fact?\n\n"${question}"`)) return;
+  const resp = await fetch(`/robots/${robotId}/facts`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ question }),
+  });
+  if (resp.ok) {
+    viewFacts(robotId);
+  } else {
+    const data = await resp.json().catch(() => ({}));
+    alert(data.detail || 'Could not delete.');
+  }
+}
+
+function renderAsk(el) {
+  el.innerHTML = `
+    <h2>Ask IRIS</h2>
+    <div class="panel" style="margin-top:16px">
+      <label for="question">Question about a robot</label>
+      <input id="question" type="text" placeholder="e.g. what is cfe8 error">
+      <div class="btn-row">
+        <button class="gold" onclick="askQuestion()">Ask</button>
+      </div>
+      <div id="answerBox"></div>
+    </div>
+  `;
+  document.getElementById('question').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') askQuestion();
+  });
+}
+
+async function askQuestion() {
+  const question = document.getElementById('question').value.trim();
+  const box = document.getElementById('answerBox');
+  if (!question) return;
+  box.innerHTML = '<div class="qa-answer">Thinking...</div>';
+
+  const robotId = allRobots.length > 0 ? allRobots[0].robot_id : null;
+  const resp = await fetch('/robots/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ question, robot_id: robotId }),
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    box.innerHTML = `<div class="qa-answer">${data.detail || 'Something went wrong.'}</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="qa-answer">${data.answer}</div>
+    <div class="qa-source">Source: ${data.handled_by === 'local_kb' ? 'local knowledge base (instant)' : 'AI research (newly learned, now cached)'}</div>`;
+}
+
+function renderKey(el) {
+  el.innerHTML = `
+    <h2>My API key</h2>
+    <div class="panel" style="margin-top:16px">
+      <div class="key-box">
+        <code>${me.api_key}</code>
+        <button onclick="copyKey()">Copy</button>
+      </div>
+    </div>
+  `;
+}
+function copyKey() { navigator.clipboard.writeText(me.api_key); }
+
+function renderUsers(el) {
+  el.innerHTML = `
+    <h2>Users</h2>
+    <div class="panel" style="margin-top:16px">
+      <h3 style="font-size:14px;margin-bottom:4px">Create a new user</h3>
+      <label for="newUsername">Username</label>
+      <input id="newUsername" type="text">
+      <label for="newPassword">Password (you set this, share it with them directly)</label>
+      <input id="newPassword" type="text">
+      <label for="newRole">Role</label>
+      <select id="newRole">
+        <option value="user">User</option>
+        <option value="admin">Admin</option>
+      </select>
+      <label for="newRobots">Robot access (comma-separated robot IDs, or * for all)</label>
+      <input id="newRobots" type="text" placeholder="melfa_rv4frl">
+      <div class="btn-row">
+        <button class="gold" onclick="createUser()">Create user</button>
+      </div>
+      <div class="error-text" id="createErr"></div>
+    </div>
+    <div class="panel">
+      <h3 style="font-size:14px;margin-bottom:12px">All users</h3>
+      <table>
+        <thead><tr><th>Username</th><th>Role</th><th>Robot access</th><th>Requests</th><th>Status</th><th></th></tr></thead>
+        <tbody id="userRows"></tbody>
+      </table>
+    </div>
+  `;
+  fillUserRows();
+}
+
+function fillUserRows() {
+  const tbody = document.getElementById('userRows');
+  tbody.innerHTML = '';
+  allUsers.forEach(u => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${u.username}</td>
+      <td>${u.role === 'admin' ? '<span class="badge admin">Admin</span>' : 'User'}</td>
+      <td>${u.robot_access || '<span style="color:var(--text-muted)">none</span>'}</td>
+      <td>${u.usage_count}</td>
+      <td>${u.active ? '<span class="badge active">Active</span>' : '<span class="badge revoked">Revoked</span>'}</td>
+      <td>${u.active
+          ? `<button class="danger" style="padding:5px 10px;font-size:11px" onclick="revoke(${u.id})">Revoke</button>`
+          : `<button style="padding:5px 10px;font-size:11px" onclick="restore(${u.id})">Restore</button>`}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+async function createUser() {
+  const username = document.getElementById('newUsername').value.trim();
+  const password = document.getElementById('newPassword').value;
+  const role = document.getElementById('newRole').value;
+  const robot_access = document.getElementById('newRobots').value.trim();
+  const errEl = document.getElementById('createErr');
+  errEl.textContent = '';
+
+  if (!username || !password) {
+    errEl.textContent = 'Username and password required.';
+    return;
+  }
+  const resp = await fetch('/admin/users', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ username, password, role, robot_access }),
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    errEl.textContent = data.detail || 'Could not create user.';
+    return;
+  }
+  await refreshData();
+  renderPanel();
+}
+
+async function revoke(id) {
+  await fetch(`/admin/users/${id}/revoke`, { method: 'POST', credentials: 'include' });
+  await refreshData();
+  renderPanel();
+}
+async function restore(id) {
+  await fetch(`/admin/users/${id}/restore`, { method: 'POST', credentials: 'include' });
+  await refreshData();
+  renderPanel();
+}
+
+function renderAddRobot(el) {
+  el.innerHTML = `
+    <h2>Add a robot</h2>
+    <div class="panel" style="margin-top:16px">
+      <p style="color:var(--text-muted);font-size:13px;margin-top:0">Give IRIS a robot's name, and optionally a manual/spec link — it researches and learns the robot's facts automatically.</p>
+      <label for="robotId">Robot ID (short, no spaces — e.g. melfa_rv4frl)</label>
+      <input id="robotId" type="text">
+      <label for="robotName">Robot name</label>
+      <input id="robotName" type="text" placeholder="e.g. Mitsubishi MELFA RV-4FRL robot arm">
+      <label for="robotResource">Resource URL (optional)</label>
+      <input id="robotResource" type="text" placeholder="link to a manual or spec sheet">
+      <div class="btn-row">
+        <button class="gold" onclick="registerRobot()">Register &amp; learn</button>
+      </div>
+      <div id="registerResult"></div>
+    </div>
+  `;
+}
+
+async function registerRobot() {
+  const robot_id = document.getElementById('robotId').value.trim();
+  const name = document.getElementById('robotName').value.trim();
+  const resource_url = document.getElementById('robotResource').value.trim() || null;
+  const box = document.getElementById('registerResult');
+
+  if (!robot_id || !name) {
+    box.innerHTML = `<div class="qa-answer">Robot ID and name are required.</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="qa-answer">Researching... this can take a few seconds.</div>`;
+
+  const resp = await fetch('/robots/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ robot_id, name, resource_url }),
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    box.innerHTML = `<div class="qa-answer">${data.detail || 'Something went wrong.'}</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="qa-answer">Learned ${data.facts_learned} facts about "${name}".</div>`;
+}
+
+async function logout() {
+  await fetch('/auth/logout', { method: 'POST', credentials: 'include' });
+  window.location.href = '/';
+}
+
+loadMe();
+</script>
+</body>
+</html>
